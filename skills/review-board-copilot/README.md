@@ -292,7 +292,7 @@ This skill focuses on **technical quality**, not business strategy:
 ### ✅ Good Use Cases
 
 **Pre-implementation review:**
-- Kubernetes operators (VNA, config sync, custom controllers)
+- Kubernetes operators (storage, config sync, custom controllers)
 - CLI tools (diagnostic utilities, automation scripts)
 - APIs and services
 - Data pipelines

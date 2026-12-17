@@ -26,7 +26,7 @@ Multi-round document review process using external LLMs as independent reviewers
 
 At least one reviewer CLI must be installed. Check with:
 ```bash
-which codex 2>/dev/null; which gemini 2>/dev/null; gh copilot --version 2>/dev/null
+which codex 2>/dev/null; which gemini 2>/dev/null; gh copilot -- --version 2>/dev/null
 ```
 
 If none are found, report the error and stop. If only some are available, proceed with those.
@@ -40,7 +40,7 @@ At startup, detect all available CLIs. Use all that are found. This is the defau
 If the user specifies reviewers in their request (e.g., "just send to gemini" or "use codex and copilot"), respect that choice. Only use the specified reviewers.
 
 ### Minimum reviewers
-The skill requires at least 1 reviewer. With a single reviewer, skip the "Agreed Issues" and "Contradictions" categories in synthesis -- everything becomes "Unique Insights" from that reviewer.
+The skill requires at least 1 reviewer. With a single reviewer, omit the "Contradictions (Models Disagree)" section and the agreement counts; every finding is single-source.
 
 With 2+ reviewers, the full synthesis categories apply. More reviewers increase the chance of catching issues but also increase noise. The synthesis step handles any number of reviewers.
 
@@ -80,10 +80,9 @@ These apply to all rounds that send content to external LLMs.
 - Use `printf '%s\n\n%s'` instead of `echo` to handle large documents safely.
 - For Gemini, embed all content inside the `-p` argument via `$(cat "$FILE")` command substitution. Do NOT pipe via stdin -- Gemini CLI does not reliably read stdin with `-p`.
 - For Codex, pipe the combined prompt+content via stdin and use `-` to read from stdin.
-- Set `timeout: 600000` on all Bash calls (reviews can take a few minutes).
 - Run both as background Bash tasks (`run_in_background: true`) so they execute concurrently.
-- Use `TaskOutput` with `block: true` and `timeout: 300000` to wait for completion of each.
-- Suppress stderr with `2>/dev/null` on both CLIs.
+- Wait for each task's completion notification, then read its output file. Do not poll.
+- Keep stderr visible (`2>&1`) so startup errors are not hidden. Codex writes its final answer via `-o`; capture Copilot with `2>&1 | tee "$OUTPUT_FILE"`, because `> file` can produce empty files.
 
 ### Working Directory
 
@@ -91,13 +90,15 @@ Give reviewers access to the project codebase so they can browse source code, no
 
 **ChatGPT (Codex) pattern:**
 ```bash
-cd "$PROJECT_DIR" && printf '%s\n\n%s' "$PROMPT" "$(cat "$INPUT_FILE")" | codex exec -C "$PROJECT_DIR" --skip-git-repo-check -o "$OUTPUT_FILE" - 2>/dev/null
+cd "$PROJECT_DIR" && printf '%s\n\n%s\n\n%s' "$PROMPT" "$(cat "$PREAMBLE_FILE")" "$(cat "$INPUT_FILE")" | codex exec -C "$PROJECT_DIR" --skip-git-repo-check -o "$OUTPUT_FILE" - 2>&1
 ```
 `-C` sets the working root so Codex can read project files. `cd` also ensures CWD matches. The review prompt should include the explicit path `$PROJECT_DIR` so the model knows where to look.
 
 **Gemini pattern:**
 ```bash
 cd "$PROJECT_DIR" && gemini --include-directories "$PROJECT_DIR" -p "${PROMPT}
+
+$(cat "$PREAMBLE_FILE")
 
 $(cat "$INPUT_FILE")" -o text > "$OUTPUT_FILE" 2>/dev/null
 ```
@@ -109,8 +110,9 @@ cd "$PROJECT_DIR" && gh copilot -- -p "${PROMPT}
 
 $(cat "$PREAMBLE_FILE")
 
-$(cat "$INPUT_FILE")" --model "claude-sonnet-4.5" --add-dir "$PROJECT_DIR" --allow-all-tools --no-custom-instructions -s > "$OUTPUT_FILE" 2>/dev/null
+$(cat "$INPUT_FILE")" --model "$COPILOT_MODEL" --add-dir "$PROJECT_DIR" --allow-all-tools --no-custom-instructions -s 2>&1 | tee "$OUTPUT_FILE"
 ```
+Set `$COPILOT_MODEL` from review-board-copilot's model-success-cache.json, else the top anthropic default in its model-candidates.json.
 `cd "$PROJECT_DIR"` sets CWD so the model's file tools resolve relative paths correctly. `--add-dir` whitelists the directory for file access. `--allow-all-tools` and `-s` (silent) are required for non-interactive mode. The review prompt should include the explicit path `$PROJECT_DIR` so the model knows where to look.
 
 ---
@@ -121,14 +123,14 @@ This round always runs. It is the minimum viable review.
 
 ### Step 1: Ask for the File
 
-Always ask the user which file to review using `AskUserQuestion`. Do not auto-detect or assume. If the user provides a file path as an argument, confirm it and proceed.
+If no file path was given, ask which file to review using `AskUserQuestion`. Don't guess one from context, because reviewing the wrong document wastes every model's run.
 
 ### Step 2: Validate and Setup
 
 1. Read the file with the `Read` tool. If it does not exist or is empty, report the error and stop.
 2. Detect available reviewer CLIs:
    ```bash
-   which codex 2>/dev/null; which gemini 2>/dev/null; gh copilot --version 2>/dev/null
+   which codex 2>/dev/null; which gemini 2>/dev/null; gh copilot -- --version 2>/dev/null
    ```
    Report which reviewers are available. If the user specified reviewers in their request, use only those. Otherwise use all available.
    If zero reviewers are available, report the error and stop.
@@ -151,7 +153,7 @@ Use this template:
 > This context helps you understand the technical environment. Focus your review
 > on engineering quality, not business strategy.
 
-**System/Tool:** <what is this? e.g., "Kubernetes operator for DICOM VNA", "CLI for prompt engineering", "REST API for image processing">
+**System/Tool:** <what is this? e.g., "Kubernetes operator for an image archive", "CLI for prompt engineering", "REST API for image processing">
 
 **Problem Being Solved:** <1-2 sentences about the technical problem>
 
@@ -357,7 +359,7 @@ Only runs if the user chooses to continue. The goal is to challenge the reviewer
 
 ### Step 6: Claude Writes Rebuttal
 
-Read the consolidated review and original doc. For EACH finding (agreed, unique, contradiction), write one of:
+Read the consolidated review and original doc. For EACH finding, including contradictions, write one of:
 
 - **Accept** -- the finding is valid, state what will change
 - **Reject** -- the finding is wrong, explain why with specific references to the doc
@@ -614,7 +616,7 @@ Use `AskUserQuestion` with two options: "Delete temp files (Recommended)" and "K
 | `Read` | Validate source doc, read all review/rebuttal files |
 | `Bash` | Check CLI prerequisites, create/delete temp directory |
 | `Bash` (background) | Run reviewer CLIs in parallel |
-| `TaskOutput` | Wait for background task completion |
+| Background-task completion notifications | Collect results |
 | `Write` | Save all output files |
 
 ## Error Handling
@@ -623,5 +625,4 @@ Use `AskUserQuestion` with two options: "Delete temp files (Recommended)" and "K
 - If a reviewer CLI is missing, skip it and proceed with available reviewers (note in consolidated output)
 - If a reviewer fails during any round, proceed with the others (note the gap in output)
 - If all reviewers fail, report errors and stop that round
-- Suppress stderr with `2>/dev/null` on all CLIs
-- GitHub Copilot CLI syntax may change across versions -- if `gh copilot explain` fails, try `gh copilot` with alternative flags or skip with a warning
+- Keep stderr visible (`2>&1`); do not redirect Copilot output with `> file`

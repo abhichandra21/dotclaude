@@ -12,7 +12,7 @@ description: >
 
 # Review Board (Copilot Multi-Model)
 
-Multi-round document review process using GitHub Copilot CLI with different models as independent reviewers and Claude as the synthesizer and moderator. Each model acts as a separate reviewer on the panel. Each round after Round 1 is optional.
+Multi-round document review process using GitHub Copilot CLI with different models as independent reviewers and Claude as the synthesizer and moderator. Each model acts as a separate reviewer on the panel. Round 1 always runs. Rounds 2-5 are optional: Self-Reflection, Rebuttal, Consensus, Decision Records.
 
 ## Why Copilot
 
@@ -21,35 +21,62 @@ Multi-round document review process using GitHub Copilot CLI with different mode
 - Token cost covered by Copilot subscription
 - Consistent CLI interface regardless of model
 
-## Available Models (Dynamic Discovery)
+## Available Models (Weekly Cached Candidates)
 
-Models are discovered at runtime. Do NOT hardcode model lists.
+Do NOT rely on `gh copilot -- --help` to list model IDs. In current Copilot CLI versions, help output often exposes `--model` but does not enumerate the actual accepted values.
 
-**To get the current model list**, run:
-```bash
-gh copilot -- --help 2>&1 | tr '\n' ' ' | grep -o '"claude-[^"]*"\|"gpt-[^"]*"\|"gemini-[^"]*"\|"o[0-9][^"]*"' | tr -d '"' | sort
-```
+Use a weekly-refreshed candidate cache stored next to this skill:
 
-This parses `--model` choices from the help output. Models change over time as providers add/remove them.
+- `~/.claude/skills/review-board-copilot/model-candidates.json` -- candidate model IDs derived from GitHub's supported-models page
+- `~/.claude/skills/review-board-copilot/model-success-cache.json` -- model IDs that have already succeeded in this environment
+- `~/.claude/skills/review-board-copilot/model-refresh.log` -- optional short refresh log
 
-**Categorize discovered models by provider:**
+**Authoritative source for candidate families:**
+- `https://docs.github.com/en/copilot/reference/ai-models/supported-models`
+
+This page is the Copilot-supported superset. It is not a guarantee that every listed model is available in the current account, plan, or org policy. Runtime validation is still required.
+
+**Refresh policy:**
+- Refresh `model-candidates.json` if it does not exist.
+- Refresh it if `last_refreshed_at` is older than 7 days.
+- If refresh fails, keep using the existing cache and emit one short warning.
+- Do NOT scrape the page on every review.
+
+**During refresh:**
+- Read only models listed as supported in **Copilot CLI**.
+- Normalize display names from the page into Copilot CLI model IDs.
+- Rebuild provider family ladders in the candidate cache.
+- Overwrite the cache atomically only after a successful parse.
+
+**Categorize candidate models by provider:**
 - `gpt-*` -- OpenAI
 - `claude-*` -- Anthropic
 - `gemini-*` -- Google
 - `o*` (e.g. `o3`, `o4-mini`) -- OpenAI reasoning
 
-**To build the default panel**, pick one model per provider using this preference order:
-- OpenAI: largest `gpt-*-codex` variant > largest `gpt-*` > any `gpt-*`
-- Anthropic: `claude-sonnet-*` (balanced) > `claude-opus-*` (if no sonnet)
-- Google: any `gemini-*`
+**OpenAI ranking principle:**
+- Prefer explicit frontier generations first by parsing the numeric generation from `gpt-*` model IDs (higher `major.minor` beats lower `major.minor`).
+- Within the same generation, prefer non-mini general-purpose frontier variants over older `codex`-branded or other specialized suffix variants unless benchmark evidence shows otherwise.
+- Use suffix-based heuristics only as fallback when the generation is unclear or when no plain frontier variant exists.
 
-**To build the max depth panel**, pick the most capable model per provider:
-- OpenAI: largest `gpt-*-codex` or `gpt-*-codex-max` variant
-- Anthropic: `claude-opus-*` (non-fast variant)
-- Google: any `gemini-*`
+**Candidate family ladders should follow these defaults:**
+- OpenAI default / max depth -- latest non-mini `gpt-*`, then older non-mini `gpt-*`, then specialized `codex`, then `o*`, then mini
+- Anthropic default -- latest `claude-sonnet-*`
+- Anthropic max depth -- latest `claude-opus-*`
+- Google default / max depth -- latest non-flash `gemini-* pro`, then older `pro`
+- Quick mode -- `gpt-*-mini`, `claude-haiku-*`, `gemini-* flash`
 
-**To build the quick panel**, pick the fastest/cheapest:
-- Any `gpt-*-mini` or `claude-haiku-*`
+**Selection order at runtime:**
+1. Explicit user-provided model IDs
+2. Recently successful model IDs from `model-success-cache.json`
+3. Weekly-refreshed candidates from `model-candidates.json`
+4. Minimal fallback probing within the chosen provider family
+
+**Critical runtime rule:**
+- Do NOT brute-force dozens of `--model` probes.
+- Try only the top candidate per provider family.
+- If that fails, try the next candidate in that same family.
+- Stop on first success and record it in `model-success-cache.json`.
 
 ## Prerequisites
 
@@ -64,21 +91,32 @@ If not available, report the error and stop.
 
 ### Step 0: Discover Models and Choose the Panel
 
-**First, discover available models** by running the discovery command from the "Available Models" section above. Parse the output into a list and categorize by provider (OpenAI/Anthropic/Google).
+Use this order:
 
-**Then, build the preset panels dynamically** from the discovered models using the preference rules in the "Available Models" section.
+1. If the user explicitly provided exact model IDs, use them and skip cache refresh and probing.
+2. Otherwise, check `model-candidates.json` in the skill directory.
+3. If the file is missing or older than 7 days, refresh it from the GitHub supported-models page.
+4. Load `model-success-cache.json` if present.
+5. Build provider-specific candidate lists by preferring recent local successes over refreshed candidates.
+6. Probe only the top candidate needed for each provider slot. If it fails, fall back within that provider family.
+7. Once a model succeeds in this workflow, reuse it for later rounds and update `model-success-cache.json`.
 
-**Then ask** the user how they want to compose the review panel using `AskUserQuestion`. Show the actual model names in each preset (not hardcoded names):
+**Then ask** the user how they want to compose the review panel using `AskUserQuestion`. Show the actual model names in each preset using the resolved top candidates:
 
 ```
 How should I compose the review panel?
 1) Default panel (<best-gpt>, <best-sonnet>, <best-gemini>) -- one from each provider (Recommended)
 2) Pick models -- I'll show you the full list of <N> available models
-3) All providers, max depth -- <best-codex>, <best-opus>, <best-gemini>
+3) All providers, max depth -- <best-gpt>, <best-opus>, <best-gemini>
 4) Quick review -- <best-mini>, <best-haiku> (fast, two models)
 ```
 
-If the user chooses "Pick models", present the full discovered model list and let them select 2-4 models using a multi-select `AskUserQuestion`.
+If the user chooses "Pick models", present the resolved candidate list from the weekly cache and let them select 2-4 models using a multi-select `AskUserQuestion`.
+
+**If no candidate succeeds for a provider:**
+- Omit that provider from the panel.
+- Continue with the providers that did succeed.
+- Note the omission in the user-facing panel summary.
 
 Store the selected models for use in all rounds.
 
@@ -86,7 +124,7 @@ Store the selected models for use in all rounds.
 
 This skill supports two modes. Detect the mode from the invocation arguments:
 
-- **Review mode** (default): `/review-board-copilot <file>` -- full 7-category review with optional rebuttal/consensus rounds. Any invocation where the first argument is NOT `debate`.
+- **Review mode** (default): `/review-board-copilot <file>` -- full 7-category review with optional self-reflection/rebuttal/consensus rounds. Any invocation where the first argument is NOT `debate`.
 - **Debate mode**: `/review-board-copilot debate <file> "question1" "question2"` -- focused design debate on specific questions against a reference document.
 
 **Detection rule:** If the first argument is literally `debate`, enter debate mode and parse remaining arguments as `<file> "question1" "question2" ...`. Otherwise, enter review mode (the existing workflow starting at Round 1).
@@ -105,13 +143,14 @@ Create this directory at the start of the workflow.
 
 **Final deliverables** (saved next to the source doc):
 - `<docname>-review-consolidated.md` -- always produced (review mode, Round 1)
-- `<docname>-consensus.md` -- only if Round 3 runs (review mode)
-- `<docname>-decisions.md` -- only if Round 4 runs (review mode)
+- `<docname>-consensus.md` -- only if Round 4 runs (review mode)
+- `<docname>-decisions.md` -- only if Round 5 runs (review mode)
 - `<docname>-debate.md` -- always produced (debate mode)
 
 **Temp files** (in the working directory, cleaned up at the end):
 - `context-preamble.md` -- project context prepended to doc for reviewers
 - `review-<model>.md` -- raw review from each model (review mode)
+- `self-reflection-<model>.md` -- self-reflection rescore from each model (review mode)
 - `rebuttal.md` -- Claude's rebuttal (review mode)
 - `rebuttal-<model>.md` -- each model's response to the rebuttal (review mode)
 - `debate-<model>-q<N>.md` -- raw argument from each model per question (debate mode)
@@ -137,10 +176,9 @@ All reviews go through a single CLI: `gh copilot`.
 - Use `--add-dir` to give the model access to the project codebase.
 - Use `--allow-all-tools` to let the model browse files without prompting.
 - Use `--no-custom-instructions` to prevent repo-local instructions from biasing the review.
-- Set `timeout: 600000` on all Bash calls.
 - Run all models as background Bash tasks (`run_in_background: true`) concurrently.
-- Use `TaskOutput` with `block: true` and `timeout: 300000` to wait for each.
-- Suppress stderr with `2>/dev/null`.
+- Wait for each task's completion notification, then read its output file. Do not poll.
+- Capture output with `2>&1 | tee "$OUTPUT_FILE"` -- do NOT use `> file 2>/dev/null` as some models (notably Gemini via Copilot) produce empty files with shell redirect.
 
 ### Working Directory
 
@@ -162,7 +200,7 @@ cd "$PROJECT_DIR" && gh copilot -- -p "${PROMPT}
 
 $(cat "$PREAMBLE_FILE")
 
-$(cat "$INPUT_FILE")" --model "$MODEL" --add-dir "$PROJECT_DIR" --allow-all-tools --no-custom-instructions -s > "$OUTPUT_FILE" 2>/dev/null
+$(cat "$INPUT_FILE")" --model "$MODEL" --add-dir "$PROJECT_DIR" --allow-all-tools --no-custom-instructions -s 2>&1 | tee "$OUTPUT_FILE"
 ```
 
 **Why `cd` matters:** Without it, `gh copilot` runs from Claude's CWD which may be unrelated to the project. The model's file browsing tools resolve paths relative to CWD. Setting CWD to the project root means `ls`, `cat internal/...`, etc. work without full absolute paths.
@@ -179,7 +217,7 @@ This round always runs.
 
 ### Step 1: Ask for the File
 
-Always ask the user which file to review using `AskUserQuestion`. Do not auto-detect or assume. If the user provides a file path as an argument, confirm it and proceed.
+If no file path was given, ask which file to review using `AskUserQuestion`. Don't guess one from context, because reviewing the wrong document wastes every model's run.
 
 ### Step 2: Validate and Setup
 
@@ -205,7 +243,7 @@ Use this template:
 > This context helps you understand the technical environment. Focus your review
 > on engineering quality, not business strategy.
 
-**System/Tool:** <what is this? e.g., "Kubernetes operator for DICOM VNA", "CLI for prompt engineering", "REST API for image processing">
+**System/Tool:** <what is this? e.g., "Kubernetes operator for an image archive", "CLI for prompt engineering", "REST API for image processing">
 
 **Problem Being Solved:** <1-2 sentences about the technical problem>
 
@@ -388,21 +426,92 @@ Technical disagreements requiring engineering judgment.
 Report the summary to the user in chat. Then ask:
 
 ```
-Round 1 complete. You have three options:
+Round 1 complete. You have four options:
 1) Stop here -- work from the action items list
-2) Round 2: Rebuttal -- I'll respond to each finding (accept/reject/partial), send rebuttals back to the models, and see if they hold their positions
-3) Skip to updating the doc -- I'll apply the accepted changes directly
+2) Round 2: Self-reflection -- each model re-evaluates its own findings and drops weak ones (Recommended)
+3) Round 3: Rebuttal -- I'll respond to each finding (accept/reject/partial), send rebuttals back to the models, and see if they hold their positions
+4) Skip to updating the doc -- I'll apply the accepted changes directly
 ```
 
-Use `AskUserQuestion` with these three options.
+Use `AskUserQuestion` with these four options.
 
 If the user stops here, proceed to **Cleanup**.
 
 ---
 
-## Round 2: Rebuttal (Optional)
+## Round 2: Self-Reflection (Optional)
 
-### Step 6: Claude Writes Rebuttal
+**What self-reflection can and cannot do:**
+Self-reflection catches weak *reasoning* -- findings where the model hedged, cited no specific section, or flagged something that is explicitly addressed in the document. It does NOT catch confident wrong *readings* -- when a model misread the document and is still confident it read it correctly, self-reflection will keep the finding. For that failure mode, use Round 3 rebuttal (where Claude challenges contested findings and sends them back to the models).
+
+### Step 6: Ask Each Model to Audit Its Own Findings
+
+Send each model its own Round 1 review and ask it to rescore each finding. This is a cheap filtering pass, not a debate round.
+
+Use this prompt:
+
+```
+You previously reviewed a technical document and provided the following findings:
+
+<paste the model's individual review from review-<model>.md>
+
+The document under review is:
+
+$(cat "$INPUT_FILE")
+
+Audit your own findings. For each finding, choose one decision:
+- `keep` -- still valid and worth surfacing
+- `drop` -- weak, wrong, noisy, already addressed in the document, or not actually a problem
+- `needs_human` -- plausible and important, but you are not fully confident
+
+Apply these hard rules:
+- Findings that merely suggest adding documentation without identifying a technical gap => drop
+- "Consider" / "verify" / "ensure" suggestions without a concrete failure scenario => drop
+- Findings that flag something explicitly addressed in the document => drop
+- Findings where you cited no specific section or gave only vague concern => drop
+
+For each finding, respond with:
+1. Finding title (from your original review)
+2. Decision: keep / drop / needs_human
+3. Reason: 1-2 sentences explaining why
+
+Do not create new findings in this pass. Only evaluate the existing ones.
+Be honest. If you were hedging or speculating, say so and drop it.
+```
+
+Run all models concurrently as background tasks. Save each to: `<workdir>/self-reflection-<model>.md`.
+
+### Step 7: Apply Self-Reflection Filters
+
+Update the consolidated review using the self-reflection results:
+- `drop` => remove from the consolidated review and note as filtered
+- `keep` => keep in place
+- `needs_human` => keep but add a note: "(flagged for human judgment)"
+- If a finding was flagged by multiple models and only one drops it, keep it unless the document clearly addresses it
+
+### Step 8: Present and Ask
+
+Summarize what changed after self-reflection:
+- Findings dropped as noise
+- Findings that remain
+- Findings flagged for human judgment
+
+Then ask:
+
+```
+Round 2 complete. Options:
+1) Stop here -- work from the filtered action items
+2) Round 3: Rebuttal -- I'll respond to each remaining finding (accept/reject/partial), send rebuttals back to the models, and see if they hold their positions
+3) Skip to updating the doc -- I'll apply the accepted changes directly
+```
+
+If the user stops here, proceed to **Cleanup**.
+
+---
+
+## Round 3: Rebuttal (Optional)
+
+### Step 9: Claude Writes Rebuttal
 
 Read the consolidated review and original doc. For EACH finding, write one of:
 
@@ -438,7 +547,7 @@ Write to `<workdir>/rebuttal.md`:
 |---|-----------------|--------------|-----------------|
 ```
 
-### Step 7: Send Rebuttal to Models
+### Step 10: Send Rebuttal to Models
 
 Send the rebuttal + original doc back to all models in parallel (same models as Round 1) with this prompt:
 
@@ -457,9 +566,9 @@ Be direct. If you were wrong, say so. If you still disagree, strengthen your arg
 
 Save responses to `<workdir>/rebuttal-<model>.md` for each model.
 
-### Step 8: Present and Ask
+### Step 11: Present and Ask
 
-Summarize the second-round responses. Highlight:
+Summarize the rebuttal responses. Highlight:
 - Findings where models withdrew (resolved)
 - Findings where models pushed back (still contested)
 - New concerns raised
@@ -467,20 +576,20 @@ Summarize the second-round responses. Highlight:
 Then ask:
 
 ```
-Round 2 complete. Options:
+Round 3 complete. Options:
 1) Stop here -- work from accepted items + contested items for your judgment
-2) Round 3: Consensus -- I'll classify everything and present deadlocked items for your decision
+2) Round 4: Consensus -- I'll classify everything and present deadlocked items for your decision
 ```
 
 If the user stops here, proceed to **Cleanup**.
 
 ---
 
-## Round 3: Consensus (Optional)
+## Round 4: Consensus (Optional)
 
-### Step 9: Build Consensus Document
+### Step 12: Build Consensus Document
 
-#### 9a: Model Flexibility Scorecard
+#### 12a: Model Flexibility Scorecard
 
 Compute each model's flexibility score from their rebuttal responses:
 
@@ -496,7 +605,7 @@ Flag a model as a **potential holdout** if:
 
 This provides context, not auto-dismissal.
 
-#### 9b: Classify Findings
+#### 12b: Classify Findings
 
 - **Consensus** -- all parties agree
 - **Resolved** -- rebuttal accepted, finding withdrawn
@@ -552,7 +661,7 @@ Write `<docname>-consensus.md` (next to source doc):
 - [ ] <item> -- [Consensus/Resolved/Deadlocked-decided] -- Section: <x>
 ```
 
-### Step 10: Present Deadlocked Items
+### Step 13: Present Deadlocked Items
 
 Present each deadlocked item to the user with options. Use `AskUserQuestion`.
 
@@ -561,18 +670,18 @@ After decisions, update the consensus doc.
 Then ask:
 
 ```
-Round 3 complete. Options:
+Round 4 complete. Options:
 1) Stop here -- work from the final action items
-2) Round 4: Decision Records
+2) Round 5: Decision Records
 ```
 
 If the user stops here, proceed to **Cleanup**.
 
 ---
 
-## Round 4: Decision Records (Optional)
+## Round 5: Decision Records (Optional)
 
-### Step 11: Generate Decision Records
+### Step 14: Generate Decision Records
 
 Write `<docname>-decisions.md` (next to source doc):
 
@@ -590,7 +699,7 @@ Write `<docname>-decisions.md` (next to source doc):
 **Reviewed by:** <model list>, Claude, <user>
 ```
 
-### Step 12: Final Report
+### Step 15: Final Report
 
 Summarize the journey and list all output files. Proceed to **Cleanup**.
 
@@ -660,12 +769,12 @@ State your position clearly: is this justified, over-engineered, under-engineere
 ## Verdict
 Your recommendation: keep, simplify, remove, or replace with alternative.
 
-Be direct. Take a clear position. Do not hedge." --model "$MODEL" --add-dir "$PROJECT_DIR" --allow-all-tools --no-custom-instructions -s > "$OUTPUT_FILE" 2>/dev/null
+Be direct. Take a clear position. Do not hedge." --model "$MODEL" --add-dir "$PROJECT_DIR" --allow-all-tools --no-custom-instructions -s 2>&1 | tee "$OUTPUT_FILE"
 ```
 
 Save output to: `<workdir>/debate-<model>-q<N>.md` (one file per model per question).
 
-All models and all questions run concurrently as background tasks. Use `TaskOutput` with `block: true` and `timeout: 300000` to collect results.
+All models and all questions run concurrently as background tasks. Wait for each task's completion notification, then read its output file. Do not poll.
 
 If a model fails on a question, log the error and proceed with the others.
 
@@ -845,7 +954,7 @@ Use `AskUserQuestion` with "Delete temp files (Recommended)" and "Keep temp file
 | `Read` | Validate source doc, read review/rebuttal/debate argument files |
 | `Bash` | Check CLI, create/delete temp directory |
 | `Bash` (background) | Run `gh copilot` with different models in parallel (review and debate) |
-| `TaskOutput` | Wait for background task completion |
+| Background-task completion notifications | Collect results |
 | `Write` | Save all output files (consolidated reviews, debate synthesis, etc.) |
 
 ## Error Handling
@@ -854,4 +963,4 @@ Use `AskUserQuestion` with "Delete temp files (Recommended)" and "Keep temp file
 - If a model fails, proceed with the others (note in output)
 - If all models fail, report errors and stop that round
 - If a model is not available in the user's Copilot subscription, skip with warning
-- Suppress stderr with `2>/dev/null`
+- Capture output with `2>&1 | tee` to avoid empty files from some models

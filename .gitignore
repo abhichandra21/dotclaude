@@ -1,8 +1,8 @@
 # Ignore marketplace downloaded content
 plugins/
 
-# Ignore downloaded command collections
-commands/
+# Work-specific commands kept locally, not published
+commands/ac-release-manager.md
 
 # Ignore macOS files
 .DS_Store

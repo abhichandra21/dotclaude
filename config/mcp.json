@@ -1,67 +1,51 @@
 {
   "mcpServers": {
-    "aws-knowledge": {
+    "context7": {
+      "type": "http",
+      "url": "https://mcp.context7.com/mcp",
+      "headers": {
+        "CONTEXT7_API_KEY": "<YOUR_CONTEXT7_API_KEY>"
+      }
+    },
+    "github": {
       "type": "stdio",
       "command": "npx",
-      "args": [
-        "mcp-remote",
-        "https://knowledge-mcp.global.api.aws"
-      ],
-      "env": {}
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "<YOUR_GITHUB_TOKEN>"
+      }
     },
-    "kubernetes": {
-      "command": "npx",
-      "args": [
-        "mcp-server-kubernetes"
-      ],
-      "description": "Kubernetes cluster management"
+    "codegraph": {
+      "type": "stdio",
+      "command": "codegraph",
+      "args": ["serve", "--mcp"]
     },
-    "memory": {
+    "drawio": {
       "type": "stdio",
       "command": "npx",
-      "args": [
-        "@modelcontextprotocol/server-memory"
-      ],
-      "env": {}
+      "args": ["@drawio/mcp"]
     },
-    "git": {
+    "playwright": {
       "type": "stdio",
       "command": "npx",
-      "args": [
-        "@modelcontextprotocol/git"
-      ],
-      "env": {}
+      "args": ["@playwright/mcp@latest"]
+    },
+    "grafana": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["mcp-grafana"],
+      "env": {
+        "GRAFANA_URL": "<YOUR_GRAFANA_URL>",
+        "GRAFANA_SERVICE_ACCOUNT_TOKEN": "<YOUR_GRAFANA_TOKEN>"
+      }
     },
     "promptheus": {
       "type": "stdio",
-      "command": "/path/to/your/venv/bin/python",
-      "args": [
-        "-m",
-        "promptheus.main",
-        "mcp"
-      ],
+      "command": "/path/to/Promptheus/venv/bin/python",
+      "args": ["-m", "promptheus.main", "mcp"],
       "env": {
-        "ANTHROPIC_API_KEY": "<YOUR_API_KEY>"
+        "ANTHROPIC_API_KEY": "<YOUR_ANTHROPIC_API_KEY>"
       }
-    },
-    "aws-api": {
-      "command": "uvx",
-      "timeout": 60000,
-      "disabled": false,
-      "args": [
-        "awslabs.aws-api-mcp-server@latest"
-      ],
-      "env": {
-        "AWS_API_MCP_PROFILE_NAME": "<YOUR_AWS_PROFILE>",
-        "AWS_REGION": "us-east-1"
-      }
-    },
-    "cloudflare": {
-      "command": "npx",
-      "args": [
-        "mcp-remote",
-        "https://docs.mcp.cloudflare.com/mcp"
-      ]
     }
   }
 }

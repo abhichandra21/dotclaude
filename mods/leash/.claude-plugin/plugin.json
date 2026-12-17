@@ -1,0 +1,1 @@
+{ "name": "leash", "version": "0.1.0", "description": "Hard-stops Claude when it drifts out of scope or breaks an instruction from your prompt", "types": "./types/index.d.ts" }

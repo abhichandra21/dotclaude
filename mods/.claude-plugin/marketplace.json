@@ -1,0 +1,18 @@
+{
+  "name": "my-mods",
+  "owner": {
+    "name": "Abhishek Chandra"
+  },
+  "plugins": [
+    {
+      "name": "token-weather",
+      "source": "./token-weather",
+      "description": "A live forecast of the context window above the prompt"
+    },
+    {
+      "name": "leash",
+      "source": "./leash",
+      "description": "Hard-stops Claude when it drifts out of scope or breaks an instruction from your prompt"
+    }
+  ]
+}

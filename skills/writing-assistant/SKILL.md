@@ -31,22 +31,24 @@ Identify the mode that best matches the input. If ambiguous, ask the user which 
 
 ### 2. Gather Context
 
-Ask these questions before making changes:
+If the text will go out under the user's own name, apply your personal writing-style skill (such as `my-writing-style`, not included in this repo) for voice, if you have one, and don't ask about audience or tone that the profile already covers.
+Ask only about things that would change the result and aren't already clear from the text or the request.
+Skip the questions entirely for plain corrections (typos, grammar).
+When you do ask, use the AskUserQuestion tool, not plain-text questions.
 
-**For all modes:**
+**For all modes**, ask about any of these that are unclear (in a single AskUserQuestion call):
 - Audience: casual, professional, technical, executive?
 - Tone: formal, friendly, assertive, neutral?
-- Length: concise or expanded?
 - Context: email, doc, slack, presentation?
 
-**Additional for Idea Expansion:**
+**Additional for Idea Expansion**, add to the same call:
 - Main point to convey?
 - Specific details to include?
 - Desired reader action?
 
 ### 3. Present Result
 
-Show revised text, then note what changed (2-3 bullets max). Ask if adjustments are needed.
+Show revised text, then briefly note the substantive changes. Ask if adjustments are needed.
 
 ## Examples
 
@@ -54,9 +56,10 @@ Show revised text, then note what changed (2-3 bullets max). Ask if adjustments 
 
 Input: "i think we shoud move the meeting to tuesday becuase john cant make it monday"
 
-Questions:
-- Casual team chat or formal email?
-- Keep brief or add context?
+Use AskUserQuestion tool with options like:
+- Audience: [Casual team] [Formal/professional]
+- Tone: [Direct] [Polite] [Neutral]
+- Context: [Slack] [Email] [Other]
 
 Output (casual, brief):
 "Let's move the meeting to Tuesday - John isn't available Monday."
@@ -72,10 +75,10 @@ Changes:
 
 Input: "idea: need to tell team about new deployment process, its complicated, people keep messing it up"
 
-Questions:
-- What's the new process briefly?
-- What are people getting wrong?
-- Announcement, guide, or feedback request?
+Use AskUserQuestion tool with options like:
+- Audience: [Team] [Leadership] [Mixed]
+- Format: [Announcement] [Step-by-step guide] [Feedback request]
+- Tone: [Casual] [Formal]
 
 Output: [Full prose based on responses]
 

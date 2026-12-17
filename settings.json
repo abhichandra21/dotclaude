@@ -1,78 +1,111 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "env": {},
   "includeCoAuthoredBy": false,
+  "effortLevel": "medium",
+  "outputStyle": "Feynman",
+  "cleanupPeriodDays": 365,
   "permissions": {
     "allow": [
-      "Bash(rg:*)",
-      "WebFetch(domain:www.rekhta.org)",
-      "Bash(npm run lint)",
-      "Bash(npm run build:*)",
-      "WebFetch(domain:github.com)",
-      "WebFetch(domain:rekhtadictionaryapi.azurewebsites.net)",
-      "WebFetch(domain:raw.githubusercontent.com)",
-      "WebFetch(domain:api.github.com)",
-      "Bash(mkdir:*)",
-      "Bash(cp:*)",
-      "Bash(npm install:*)",
       "Bash(ls:*)",
-      "Bash(curl:*)",
-      "Bash(find:*)",
-      "Bash(node:*)",
-      "Bash(./bin/awsutil:*)",
-      "Bash(sudo kill:*)",
-      "Bash(sudo lsof:*)",
-      "Bash(grep:*)",
-      "Bash(lsof:*)",
-      "Bash(sudo netstat:*)",
-      "Bash(/dev/null)",
-      "Bash(echo:*)",
-      "Bash(awk:*)",
-      "Bash(ps:*)",
-      "Bash(pgrep:*)",
-      "Bash(bash:*)",
       "Bash(cat:*)",
-      "Bash(chmod:*)",
-      "Bash(test:*)",
-      "Bash(make:*)",
-      "Bash(tar:*)",
-      "Bash(gh:*)",
-      "Bash(sed:*)",
-      "Bash(git add:*)",
+      "Bash(find:*)",
+      "Bash(grep:*)",
+      "Bash(rg:*)",
+      "Bash(jq:*)",
+      "Bash(tree:*)",
       "Bash(command -v:*)",
-      "Bash(mv:*)",
-      "Bash(git pull:*)",
-      "Bash(kubectl get:*)",
-      "Bash(kubectl exec:*)",
-      "Bash(kubectl logs:*)",
-      "Bash(kubectl describe:*)",
-      "Bash(go test:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git fetch:*)",
       "Bash(go build:*)",
-      "Bash(go fmt:*)",
+      "Bash(go test:*)",
       "Bash(go vet:*)",
-      "Bash(ginkgo run:*)",
-      "Bash(go run:*)",
-      "Bash(kubectl apply:*)",
-      "Bash(kubectl annotate:*)",
-      "Bash(ginkgo:*)",
-      "Bash(go list:*)",
-      "Bash(kubectl get secret:*)",
-      "Bash(./bin/azutil:*)"
+      "Bash(go fmt:*)",
+      "Bash(kubectl get:*)",
+      "Bash(kubectl describe:*)",
+      "Bash(kubectl logs:*)",
+      "WebSearch",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "mcp__context7__resolve-library-id",
+      "mcp__context7__query-docs"
     ],
     "deny": []
   },
-  "hooks": {},
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__plugin_aws-core_aws-mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/aws-prod-ask.sh"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -r '.tool_response.filePath // .tool_input.file_path' | { read -r f; [[ \"$f\" == *.py ]] && uvx ruff check \"$f\"; } || true"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|mcp__github__create_pull_request",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/copilot-review-watch.sh"
+          }
+        ]
+      }
+    ]
+  },
   "statusLine": {
     "type": "command",
-    "command": "npx -y @owloops/claude-powerline@latest --style=powerline --theme=tokyo-night",
-    "padding": 0
+    "command": "bash -c '\"/opt/homebrew/bin/bun\" \"$(ls -td ~/.claude/plugins/cache/claude-hud/claude-hud/*/ 2>/dev/null | head -1)src/index.ts\"'"
   },
-  "alwaysThinkingEnabled": false,
-  "feedbackSurveyState": {
-    "lastShownTime": 1754092640727
-  },
-  "verbose": true,
   "enabledPlugins": {
-    "gopls-lsp@claude-plugins-official": true
+    "superpowers@claude-plugins-official": true,
+    "aws-core@claude-plugins-official": true,
+    "claude-md-management@claude-plugins-official": true,
+    "gopls-lsp@claude-plugins-official": true,
+    "pyright-lsp@claude-plugins-official": true,
+    "swift-lsp@claude-plugins-official": true,
+    "ai-adoption@anthropic-plugin-directory": true,
+    "feature-dev@anthropic-plugin-directory": true,
+    "frontend-design@anthropic-plugin-directory": true,
+    "hookify@anthropic-plugin-directory": true,
+    "keep-awake@anthropic-plugin-directory": true,
+    "platform-skills@anthropic-plugin-directory": true,
+    "playground@anthropic-plugin-directory": true,
+    "pr-review-toolkit@anthropic-plugin-directory": true,
+    "security-guidance@anthropic-plugin-directory": true,
+    "skill-creator@anthropic-plugin-directory": true,
+    "claude-hud@claude-hud": true,
+    "codex@openai-codex": true,
+    "claude-council@hex-plugins": true,
+    "claude-session-driver@superpowers-marketplace": true,
+    "episodic-memory@superpowers-marketplace": true
+  },
+  "extraKnownMarketplaces": {
+    "claude-hud": {
+      "source": { "source": "github", "repo": "jarrodwatts/claude-hud" }
+    },
+    "openai-codex": {
+      "source": { "source": "github", "repo": "openai/codex-plugin-cc" }
+    },
+    "superpowers-marketplace": {
+      "source": { "source": "github", "repo": "obra/superpowers-marketplace" }
+    },
+    "hex-plugins": {
+      "source": { "source": "github", "repo": "hex/claude-marketplace" }
+    }
   }
 }
